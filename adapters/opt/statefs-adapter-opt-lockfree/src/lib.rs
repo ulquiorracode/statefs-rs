@@ -578,8 +578,13 @@ impl<const CAP: usize> WalConsumer<CAP> {
             }
 
             let path_bytes = &buf[offset..offset + path_len];
-            let path_str =
-                core::str::from_utf8(path_bytes).map_err(|_| WalError::InvalidPathEncoding)?;
+            let path_str = match core::str::from_utf8(path_bytes) {
+                Ok(s) => s,
+                Err(_) => {
+                    grant.release();
+                    return Err(WalError::InvalidPathEncoding);
+                }
+            };
             offset += path_len;
 
             if revision < self.last_revision {

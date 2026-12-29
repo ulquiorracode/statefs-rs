@@ -8,6 +8,6 @@ repository.workspace = true
 description = "Environment variable ingestion bridge for StateFS"
 
 [dependencies]
-statefs-core = { path = "../../../core/statefs-core", version = "0.1.0" }
+statefs-core = { path = "../../../core/statefs-core", version = "0.2.0" }
 
 [dev-dependencies]

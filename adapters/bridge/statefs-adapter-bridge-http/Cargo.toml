@@ -8,8 +8,8 @@ repository.workspace = true
 description = "Axum and Tower HTTP Live State and Configuration Inspector for StateFS"
 
 [dependencies]
-statefs-core = { path = "../../../core/statefs-core", version = "0.1.0" }
-statefs-codec-json = { path = "../../../codecs/statefs-codec-json", version = "0.1.0" }
+statefs-core = { path = "../../../core/statefs-core", version = "0.2.0" }
+statefs-codec-json = { path = "../../../codecs/statefs-codec-json", version = "0.2.0" }
 axum = { version = "0.8", default-features = false, features = ["tokio", "json"] }
 serde_json = "1.0"
 tokio = { version = "1", features = ["sync"] }
