@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+### Changed
+
+- **`statefs-adapter-opt-cache`**: replaced weak path hash with SplitMix64 avalanche finalizer and eliminated redundant 64-byte zero-fill by writing `path_buf[..path_len]` in place.
+- **`statefs-adapter-opt-simd`**: switched `.trim()` to `.trim_ascii()` for ASCII-only path trimming on hot paths.
+- **Version bump**: bumped workspace and internal bridge crates from `0.1.2` to `0.2.0`.
+
+### Fixed
+
+- **`statefs-adapter-opt-lockfree`**: fixed BipBuffer grant leak when `from_utf8` fails inside `drain_to_store_fast`.
+
 ### Added
 
 - **Standalone `statefs-config` crate (`config/statefs-config`)**:

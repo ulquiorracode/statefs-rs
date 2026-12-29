@@ -22,7 +22,7 @@ impl SimdPathScanner {
     where
         F: FnMut(&'a str) -> bool,
     {
-        let trimmed = path.trim();
+        let trimmed = path.trim_ascii();
         #[cfg(feature = "simd")]
         let bytes = trimmed.as_bytes();
 
@@ -32,7 +32,8 @@ impl SimdPathScanner {
             for pos in memchr::memchr2_iter(b'/', b'\\', bytes) {
                 if pos > start {
                     // SAFETY: valid utf-8 substring from valid &str
-                    let seg = unsafe { core::str::from_utf8_unchecked(&bytes[start..pos]) }.trim();
+                    let seg =
+                        unsafe { core::str::from_utf8_unchecked(&bytes[start..pos]) }.trim_ascii();
                     if !seg.is_empty() && !callback(seg) {
                         return false;
                     }
@@ -41,7 +42,7 @@ impl SimdPathScanner {
             }
 
             if start < bytes.len() {
-                let seg = unsafe { core::str::from_utf8_unchecked(&bytes[start..]) }.trim();
+                let seg = unsafe { core::str::from_utf8_unchecked(&bytes[start..]) }.trim_ascii();
                 if !seg.is_empty() && !callback(seg) {
                     return false;
                 }
@@ -53,7 +54,7 @@ impl SimdPathScanner {
         {
             for seg in trimmed
                 .split(['/', '\\'])
-                .map(|s| s.trim())
+                .map(|s| s.trim_ascii())
                 .filter(|s| !s.is_empty())
             {
                 if !callback(seg) {

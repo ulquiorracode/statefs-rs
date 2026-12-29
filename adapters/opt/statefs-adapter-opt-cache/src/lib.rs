@@ -32,6 +32,10 @@ pub fn fast_path_hash(path: &str) -> u64 {
         hash = hash.wrapping_mul(FNV_PRIME);
     }
 
+    // SplitMix64 finalizer for strong low-bit dispersion on common-prefix paths.
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
     hash
 }
 
@@ -139,16 +143,13 @@ impl<const CAP: usize> L1PathCache<CAP> {
         if path_len <= 64 {
             let hash = fast_path_hash(path);
             let idx = (hash as usize) & (CAP - 1);
-            let mut path_buf = [0u8; 64];
-            path_buf[..path_len].copy_from_slice(path.as_bytes());
-            self.slots[idx] = CacheSlot {
-                hash,
-                node_id,
-                epoch,
-                path_len: path_len as u16,
-                path_buf,
-                valid: true,
-            };
+            let slot = &mut self.slots[idx];
+            slot.hash = hash;
+            slot.node_id = node_id;
+            slot.epoch = epoch;
+            slot.path_len = path_len as u16;
+            slot.path_buf[..path_len].copy_from_slice(path.as_bytes());
+            slot.valid = true;
         }
     }
 
