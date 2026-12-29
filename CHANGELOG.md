@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`statefs-adapter-opt-cache`**: replaced weak path hash with SplitMix64 avalanche finalizer and eliminated redundant 64-byte zero-fill by writing `path_buf[..path_len]` in place.
+  - Criterion A/B (`cache_ab.rs`, 1,000 hierarchical keys): `3.971 µs` → **`3.377 µs`** (**1.18× faster**, −14.9%); max 64-slot bucket load `23` vs `23`.
 - **`statefs-adapter-opt-simd`**: switched `.trim()` to `.trim_ascii()` for ASCII-only path trimming on hot paths.
+  - Criterion A/B (`cache_ab.rs`, ASCII config paths): `26.80 ns` → **`16.85 ns`** (**1.59× faster**, −37.1%).
 - **Version bump**: bumped workspace and internal bridge crates from `0.1.2` to `0.2.0`.
 
 ### Fixed
