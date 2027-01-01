@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+### Added
+
+- **`fuse-kit` `StaticPathRouter` (`statefs-adapter-opt-cache`)**: added `O(1)` zero-thrashing static configuration path router backed by `fuse_kit::StaticFuseU16` with 64-bit path-hash verification (0% false positives on unknown paths) while keeping `statefs-core` 100% zero-dependency.
+  - Criterion A/B (`cache_ab.rs`, 512 hierarchical config keys, 4,096 non-sequential queries):
+    - Fuse table footprint: **`1,600 B`** (`3.12 B/path`).
+    - `memstore_trie_get_str`: `1,062.9 µs` (`3.85 Melem/s`)
+    - `l1_cache64_with_trie_fallback`: `1,150.1 µs` (`3.56 Melem/s`)
+    - `fuse_kit_static_path_router`: **`50.84 µs`** (**`80.57 Melem/s`**, **`20.91×` faster** than trie walk, **`22.62×` faster** than thrashing 64-slot L1 cache).
+- Bumped workspace and internal crate versions from `0.2.0` to `0.3.0`.
+
 ## [0.2.0] - 2026-12-29
 
 ### Changed
