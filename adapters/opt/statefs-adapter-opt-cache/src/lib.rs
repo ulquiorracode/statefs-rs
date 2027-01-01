@@ -17,32 +17,10 @@ use statefs_core::{MemStore, Node, PathHandle};
 /// Default capacity for the L1 path cache (64 entries).
 pub const DEFAULT_CACHE_CAP: usize = 64;
 
-/// Ultra-fast 64-bit FNV-1a hash with 8-byte chunking.
+/// Ultra-fast deterministic 64-bit WyHash via `silicon-kit::hash::wyhash64`.
 #[inline(always)]
 pub fn fast_path_hash(path: &str) -> u64 {
-    const FNV_OFFSET: u64 = 0xcbf29ce484222325;
-    const FNV_PRIME: u64 = 0x100000001b3;
-
-    let bytes = path.as_bytes();
-    let mut hash = FNV_OFFSET ^ (bytes.len() as u64);
-
-    let (chunks, remainder) = bytes.as_chunks::<8>();
-    for chunk in chunks {
-        let word = u64::from_le_bytes(*chunk);
-        hash ^= word;
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-
-    for &rem in remainder {
-        hash ^= rem as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-
-    // SplitMix64 finalizer for strong low-bit dispersion on common-prefix paths.
-    hash ^= hash >> 33;
-    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    hash ^= hash >> 33;
-    hash
+    silicon_kit::hash::wyhash64(path.as_bytes(), 0)
 }
 
 /// A cache entry storing the path hash, corresponding node ID, exact path bytes, and generation epoch.
