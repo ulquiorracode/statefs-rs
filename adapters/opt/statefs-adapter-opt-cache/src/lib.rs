@@ -8,6 +8,12 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
+extern crate alloc;
+
+use alloc::vec::Vec;
+use fuse_kit::{FuseError, StaticFuseU16Buf};
+use statefs_core::{MemStore, Node, PathHandle};
+
 /// Default capacity for the L1 path cache (64 entries).
 pub const DEFAULT_CACHE_CAP: usize = 64;
 
@@ -22,7 +28,7 @@ pub fn fast_path_hash(path: &str) -> u64 {
 
     let (chunks, remainder) = bytes.as_chunks::<8>();
     for chunk in chunks {
-        let word = u64::from_ne_bytes(*chunk);
+        let word = u64::from_le_bytes(*chunk);
         hash ^= word;
         hash = hash.wrapping_mul(FNV_PRIME);
     }
@@ -162,6 +168,110 @@ impl<const CAP: usize> L1PathCache<CAP> {
     }
 }
 
+/// Errors returned while compiling a [`StaticPathRouter`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaticRouterError {
+    /// More than `u16::MAX` (`65,535`) paths supplied.
+    TooManyPaths(usize),
+    /// A path in the manifest does not exist in the target [`MemStore`].
+    MissingPathIndex(usize),
+    /// Underlying `fuse-kit` static retrieval map build error (e.g., duplicate path hash).
+    Fuse(FuseError),
+}
+
+impl core::fmt::Display for StaticRouterError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::TooManyPaths(n) => write!(f, "path count {n} exceeds u16::MAX (65535)"),
+            Self::MissingPathIndex(i) => write!(f, "path at index {i} not found in MemStore"),
+            Self::Fuse(e) => write!(f, "fuse-kit router build error: {e}"),
+        }
+    }
+}
+
+impl core::error::Error for StaticRouterError {}
+
+/// Zero-thrashing `O(1)` static configuration path router backed by `fuse-kit::StaticFuseU16`.
+///
+/// Unlike a fixed-capacity direct-mapped [`L1PathCache`], `StaticPathRouter` routes up to
+/// 65,535 static config paths in `O(1)` without cache eviction thrashing or trie segment walking.
+/// Each lookup verifies the 64-bit path hash against the resolved slot to prevent false positives
+/// on unknown paths.
+#[derive(Debug, Clone)]
+pub struct StaticPathRouter {
+    fuse: StaticFuseU16Buf,
+    slot_hashes: Vec<u64>,
+    slot_handles: Vec<PathHandle>,
+}
+
+impl StaticPathRouter {
+    /// Compiles a static `O(1)` router from `store` and a manifest of canonical paths.
+    pub fn build(store: &MemStore, paths: &[&str]) -> Result<Self, StaticRouterError> {
+        if paths.len() > u16::MAX as usize {
+            return Err(StaticRouterError::TooManyPaths(paths.len()));
+        }
+
+        let mut pairs = Vec::with_capacity(paths.len());
+        let mut slot_hashes = Vec::with_capacity(paths.len());
+        let mut slot_handles = Vec::with_capacity(paths.len());
+
+        for (idx, &raw_path) in paths.iter().enumerate() {
+            let trimmed = raw_path.trim_ascii();
+            let handle = store
+                .resolve_handle(trimmed)
+                .ok_or(StaticRouterError::MissingPathIndex(idx))?;
+            let hash = fast_path_hash(trimmed);
+            pairs.push((hash, idx as u16));
+            slot_hashes.push(hash);
+            slot_handles.push(handle);
+        }
+
+        let fuse = StaticFuseU16Buf::build(&pairs).map_err(StaticRouterError::Fuse)?;
+        Ok(Self {
+            fuse,
+            slot_hashes,
+            slot_handles,
+        })
+    }
+
+    /// Resolves `path` to its [`PathHandle`] in `O(1)` with 64-bit hash verification (0% FP).
+    #[inline(always)]
+    pub fn resolve_handle(&self, path: &str) -> Option<PathHandle> {
+        let hash = fast_path_hash(path.trim_ascii());
+        let slot = self.fuse.view().query(hash) as usize;
+        if self.slot_hashes.get(slot).copied() == Some(hash) {
+            Some(self.slot_handles[slot])
+        } else {
+            None
+        }
+    }
+
+    /// Fetches the [`Node`] directly from `store` in `O(1)` without trie traversal.
+    #[inline(always)]
+    pub fn get<'a>(&self, store: &'a MemStore, path: &str) -> Option<&'a Node> {
+        let handle = self.resolve_handle(path)?;
+        store.get_by_handle(handle)
+    }
+
+    /// Returns the raw 64-byte aligned serialized `fuse-kit` table bytes.
+    #[inline]
+    pub fn fuse_bytes(&self) -> &[u8] {
+        self.fuse.as_bytes()
+    }
+
+    /// Returns the number of routed static paths.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.slot_handles.len()
+    }
+
+    /// Returns `true` if the router contains no paths.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.slot_handles.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +308,35 @@ mod tests {
         // Querying /path/b which might collide in a 2-slot table must not return /path/a's node_id
         assert_eq!(cache.get("/path/b"), None);
         assert_eq!(cache.get("/path/a"), Some(100));
+    }
+
+    #[test]
+    fn test_static_path_router_o1_and_unknown_rejection() {
+        use statefs_core::{Path, Store, Value};
+
+        let mut store = MemStore::new();
+        let mut owned_paths = alloc::vec::Vec::new();
+        for i in 0..256usize {
+            let p = alloc::format!("/plugins/mod_{}/cvars/param_{}", i / 16, i % 16);
+            store
+                .insert(&Path::parse(&p), Value::from(i as i64))
+                .unwrap();
+            owned_paths.push(p);
+        }
+        let path_refs: alloc::vec::Vec<&str> = owned_paths.iter().map(|s| s.as_str()).collect();
+        let router = StaticPathRouter::build(&store, &path_refs).unwrap();
+        assert_eq!(router.len(), 256);
+
+        // 0% false negatives & exact values
+        for (i, &p) in path_refs.iter().enumerate() {
+            let node = router.get(&store, p).expect("known path must route");
+            assert_eq!(node.value.as_int(), Some(i as i64));
+        }
+
+        // 0% false positives on 5,000 unknown paths
+        for u in 0..5_000usize {
+            let unknown = alloc::format!("/unknown/plugin_{u}/cvar");
+            assert!(router.get(&store, &unknown).is_none());
+        }
     }
 }
